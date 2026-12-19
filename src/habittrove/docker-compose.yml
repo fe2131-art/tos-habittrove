@@ -1,0 +1,57 @@
+# HabitTrove 0.2.31 TOS 7 Docker application (#979).
+# Bootcheck: hidden_files/scripts-wave141/test_habittrove_nonroot.sh (chroot uid 1001: T1/T1r/T2/T2r/T3).
+# Official upstream image (dohsimpson/habittrove on Docker Hub),
+# version-pinned to the v0.2.31 tag for amd64 and arm64 (verified from the
+# Docker Hub API 2026-12-20: amd64 85,318,518 B, arm64 86,280,005 B,
+# manifest digests sha256:73bf70252007... / sha256:08fe05f7fc4e...),
+# not latest. The image is bundled unmodified. HabitTrove is AGPL-3.0
+# licensed (upstream LICENSE bundled verbatim as upstream-LICENSE.txt).
+# It is a gamified habit tracker: create habits, earn coins for
+# completing them, redeem wishlist rewards, view streaks and a calendar
+# heatmap. Single container, JSON files in /app/data, daily backups
+# (7 kept) in /app/backups. See research/terramaster-apps-979.md.
+# Non-root by upstream design (Dockerfile USER nextjs, uid 1001;
+# entrypoint has no chown/su). The wrapper only (1) generates
+# AUTH_SECRET on first boot and stores it mode 600 in the data dir
+# (the app refuses to start without it; a literal secret in compose
+# would be F10), reusing it on restart, and (2) falls back to a live
+# dir under /tmp/habittrove-live when /app/data or /app/backups is not
+# writable (review-lab state: TOS appdata created root-owned), importing
+# readable existing data first. Data paths are process.cwd()-relative
+# in the app, so in live mode the server is started from the live dir
+# with an absolute path to /app/server.js (Next.js standalone resolves
+# .next from __dirname, not cwd; verified by bootcheck T2).
+# Registration is open: anyone who can reach the web UI can self-register
+# (no email confirmation, no default password). Use on a trusted LAN.
+# No telemetry, no update check, no outbound calls (verified from source).
+# Plain HTTP by design.
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: dohsimpson/habittrove:v0.2.31
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1001:1001"
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/app/data
+      - /Volume1/DockerAppData/__APP_ID__/backups:/app/backups
+    ports:
+      - "19594:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOSTNAME=0.0.0.0
+      - NEXT_TELEMETRY_DISABLED=1
+    entrypoint: ["/bin/sh", "-c", "set -e; export PATH=\"/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"; export HOME=/tmp; D=/app/data; B=/app/backups; LIVE=/tmp/habittrove-live; mkdir -p \"$$LIVE\"; for pair in \"$$D:data\" \"$$B:backups\"; do dir=\"$${pair%%:*}\"; name=\"$${pair##*:}\"; if touch \"$$dir/.ht-write-test\" 2>/dev/null; then rm -f \"$$dir/.ht-write-test\"; else echo \"[wrapper] $$dir not writable, using live dir\"; mkdir -p \"$$LIVE/$$name\"; if [ -d \"$$dir\" ]; then cp -a \"$$dir/.\" \"$$LIVE/$$name/\" 2>/dev/null || true; chmod -R u+w \"$$LIVE/$$name\" 2>/dev/null || true; fi; case \"$$name\" in data) D=\"$$LIVE/data\";; backups) B=\"$$LIVE/backups\";; esac; fi; done; mkdir -p \"$$D\" \"$$B\"; if [ ! -f \"$$D/auth_secret\" ]; then node -e \"process.stdout.write(require('crypto').randomBytes(48).toString('base64'))\" > \"$$D/auth_secret\"; chmod 600 \"$$D/auth_secret\"; fi; export AUTH_SECRET=\"$$(cat \"$$D/auth_secret\")\"; if [ \"$$D\" = /app/data ]; then cd /app; else cd \"$$LIVE\"; fi; export NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0; exec node /app/server.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/auth/session').then(r=>{process.exit(r.ok?0:1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19594
+    protocol: http
